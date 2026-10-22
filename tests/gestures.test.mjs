@@ -35,7 +35,7 @@ test('Smoother votes over time, not frames (5 fps)',()=>{const s=new Smoother(25
 // v9: rotated / mirrored / scaled signs, accept threshold with margin
 for(const [L,pose] of Object.entries(LETTER_POSES))for(const v of [{rot:30},{rot:-35,mirror:true},{rot:60},{rot:90,scale:0.7},{rot:-60,scale:1.5}])
   test(`sign ${L} rotated ${JSON.stringify(v)}`,()=>{const r=signInfo(make(pose,v));assert.equal(r.letter,L);assert.ok(r.conf>=0.7,String(r.conf));assert.ok(r.conf-r.conf2>=0.1);});
-test('sign scores are sorted and cover all letters + O',()=>{const s=signScores(make(LETTER_POSES.V));assert.equal(s.length,10);for(let i=1;i<s.length;i++)assert.ok(s[i-1].score>=s[i].score);});
+test('sign scores are sorted and cover all letters + O',()=>{const s=signScores(make(LETTER_POSES.V));assert.equal(s.length,9);for(let i=1;i<s.length;i++)assert.ok(s[i-1].score>=s[i].score);});
 test('signFeatures are rotation and scale invariant',()=>{const a=signFeatures(make(LETTER_POSES.W)),b=signFeatures(make(LETTER_POSES.W,{rot:50,scale:1.3}));
   assert.ok(a.reduce((t,x,i)=>t+Math.abs(x-b[i]),0)<1e-6*a.length+1e-3);});
 // v9: Air Draw pen does not need the index pointing up

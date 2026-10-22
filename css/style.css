@@ -265,3 +265,9 @@ body.stack .g-rows li{min-height:28px;padding:3px 0}
 .microw{display:flex;align-items:center;gap:12px;margin:8px 0;flex-wrap:wrap}
 .micmeter{width:220px;height:12px;border:1px solid #3a3b35;background:#0C0D0B;position:relative;overflow:hidden}
 .micmeter i{position:absolute;inset:0;width:calc(var(--p,0)*100%);background:linear-gradient(90deg,#9AA87A,#C4A035 70%,#C43C2B);transition:width 80ms}
+
+/* v11 */
+.slide{display:flex;flex-direction:column;justify-content:center;gap:14px}
+.slide h3{margin:0;font-size:1em}
+.slide p{margin:0 auto;max-width:44ch;font-family:var(--sans,system-ui);font-weight:400;font-size:clamp(14px,1.3vw,20px);letter-spacing:0;text-transform:none;line-height:1.45}
+#drawArm.on,#armDraw.on{color:#0C0D0B;background:#C4A035}

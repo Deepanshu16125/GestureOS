@@ -6,7 +6,7 @@ async def main():
   async with async_playwright() as p:
     b=await p.chromium.launch(channel='chrome');pg=await b.new_page();errs=[]
     pg.on('pageerror',lambda e:errs.append(str(e)))
-    await pg.goto('http://localhost:8000/?v=10');await pg.wait_for_timeout(800)
+    await pg.goto('http://localhost:8000/?v=11');await pg.wait_for_timeout(800)
     await pg.evaluate("()=>{GestureOS.setMode('voice');document.getElementById('bridgeUrl').value='ws://localhost:8766';document.getElementById('voiceEngine').value='offline';}")
     s0=await pg.evaluate("GestureOS.slide")
     await pg.click('#voiceBtn')

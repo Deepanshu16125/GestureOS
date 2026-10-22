@@ -90,3 +90,25 @@ def test_spoken_stop_kills_os_control():
     assert c.killed
     assert {"type": "state", "killed": True, "reason": "voice"} in c.sent
     assert c.sent[-1]["command"] == "stop"
+
+
+@pytest.mark.parametrize("text,cmd", [("next", "next"), ("next slide", "next"), ("go back", "back"), ("please stop", "stop"),
+                                      ("clear the canvas", "clear"), ("main next nahi bol raha", None),
+                                      ("stop next", None), ("haan back to", None), ("", None)])
+def test_exact_command_whole_phrase_only(text, cmd):
+    assert voice.exact_command(text) == cmd
+
+
+def test_judge_rejects_unk_and_low_confidence():
+    w = lambda *c: [{"word": "x", "conf": v} for v in c]
+    assert voice.judge({"text": "next", "result": w(0.95)})[1] == "next"
+    assert voice.judge({"text": "[unk] next", "result": w(0.9, 0.9)})[1] is None
+    t, k, conf, why = voice.judge({"text": "next", "result": w(0.5)})
+    assert k is None and "low confidence" in why
+    assert voice.judge({"text": "back", "result": w(0.85)})[1] == "back"
+
+
+def test_ignored_result_does_not_kill():
+    c = _ctl()
+    c.voice_emit({"type": "voice", "final": True, "text": "stop", "command": None, "ignored": "low confidence 0.40"})
+    assert not c.killed

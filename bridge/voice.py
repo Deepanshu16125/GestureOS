@@ -50,6 +50,39 @@ def grammar():
     return json.dumps(sorted(words) + ["[unk]"])
 
 
+MIN_CONF = 0.8  # average per-word confidence needed to act
+
+
+def exact_command(text: str):
+    """Whole-phrase match only: the utterance (minus 'please'/'the'/'go') must BE a command phrase.
+    Hindi/Hinglish speech forced through the English grammar becomes [unk] or a stray word
+    inside a longer sentence, so it is rejected instead of guessed."""
+    t = re.sub(r"\s+", " ", re.sub(r"[^a-z ]", " ", (text or "").lower())).strip()
+    words = [w for w in t.split() if w not in ("please",)]
+    t = " ".join(words)
+    if not t or len(words) > 3:
+        return None
+    for k in ORDER:
+        for s in SYN[k]:
+            if t == s or t in (f"go {s}", f"{s} slide", f"the {s}", f"{s} the canvas", f"{s} canvas"):
+                return k
+    return None
+
+
+def judge(res: dict):
+    """Vosk result (with words) -> (text, command or None, conf, reason)."""
+    raw = res.get("text", "")
+    words = res.get("result") or []
+    conf = sum(w.get("conf", 0) for w in words) / len(words) if words else (1.0 if raw else 0.0)
+    text = raw.replace("[unk]", "").strip()
+    if "[unk]" in raw:
+        return text, None, conf, "unrecognised speech"
+    if conf < MIN_CONF:
+        return text, None, conf, f"low confidence {conf:.2f}"
+    k = exact_command(text)
+    return text, k, conf, None if k else "not an exact command"
+
+
 def match_command(text: str):
     """Map a transcript to a command key (stop wins ties: checked first)."""
     t = " " + re.sub(r"\s+", " ", re.sub(r"[^a-z ]", " ", (text or "").lower())).strip() + " "
@@ -80,15 +113,16 @@ class Recognizer:
             raise FileNotFoundError(f"Vosk model not found at {model_path}")
         self.model = vosk.Model(model_path)
         self.rec = vosk.KaldiRecognizer(self.model, RATE, grammar()) if use_grammar else vosk.KaldiRecognizer(self.model, RATE)
+        self.rec.SetWords(True)
         self.last_partial = ""
 
     def feed(self, pcm: bytes):
         ev = []
         if self.rec.AcceptWaveform(pcm):
-            text = json.loads(self.rec.Result()).get("text", "").replace("[unk]", "").strip()
             self.last_partial = ""
-            if text:
-                ev.append({"type": "voice", "final": True, "text": text, "command": match_command(text)})
+            e = self._final(json.loads(self.rec.Result()))
+            if e:
+                ev.append(e)
         else:
             p = json.loads(self.rec.PartialResult()).get("partial", "").replace("[unk]", "").strip()
             if p and p != self.last_partial:
@@ -97,8 +131,18 @@ class Recognizer:
         return ev
 
     def flush(self):
-        text = json.loads(self.rec.FinalResult()).get("text", "").replace("[unk]", "").strip()
-        return [{"type": "voice", "final": True, "text": text, "command": match_command(text)}] if text else []
+        e = self._final(json.loads(self.rec.FinalResult()))
+        return [e] if e else []
+
+    @staticmethod
+    def _final(res):
+        if not res.get("text"):
+            return None
+        text, k, conf, why = judge(res)
+        e = {"type": "voice", "final": True, "text": text or "(unclear)", "command": k, "conf": round(conf, 2)}
+        if why:
+            e["ignored"] = why
+        return e
 
 
 def transcribe_wav(path, model_path=DEFAULT_MODEL, use_grammar=True):

@@ -26,19 +26,19 @@ async def main():
       for(let i=0;i<80;i++){run('point',1,sx,sy);await sleep(16);} for(let i=0;i<6;i++){run('pinch',1,sx,sy);await sleep(20);} for(let i=0;i<6;i++){run('point',1,sx,sy);await sleep(20);}
       return {clicks:GestureOS.clicks,count:document.getElementById('clickCount').textContent,log:[...document.querySelectorAll('#log li')].slice(0,5).map(l=>l.textContent)};}""")
     # Air Draw: pinch-drag draws, palm stops, clear works
-    R['airdraw']=await pg.evaluate("""async()=>{GestureOS.setMode('draw');for(let i=0;i<30;i++){run('pinch',1,.3+i*.01,.5);await sleep(5);}const drawn=GestureOS.drawnPixels();
+    R['airdraw']=await pg.evaluate("""async()=>{GestureOS.setMode('draw');GestureOS.armDraw(true);for(let i=0;i<30;i++){run('pinch',1,.3+i*.01,.5);await sleep(5);}const drawn=GestureOS.drawnPixels();
       run('open_palm',8,.6,.5);document.getElementById('clearDraw').click();return {drawn,afterClear:GestureOS.drawnPixels()};}""")
     # Slides: point at right edge 0.6 s, then button prev
     R['slides']=await pg.evaluate("""async()=>{GestureOS.setMode('slides');const s0=GestureOS.slide;const [x,y]=[0.1,0.5];
       for(let i=0;i<40;i++){GestureOS.feed([at('point',x,y)]);await sleep(20);} const s1=GestureOS.slide; document.getElementById('slidePrev').click();
       return {start:s0,afterPointRight:s1,afterPrevBtn:GestureOS.slide,text:document.getElementById('slide').textContent};}""")
-    R['draw_thumbs_clear']=await pg.evaluate("""async()=>{GestureOS.setMode('draw');for(let i=0;i<20;i++){run('pinch',1,.3+i*.01,.5);await sleep(5);}const before=GestureOS.drawnPixels();
+    R['draw_thumbs_clear']=await pg.evaluate("""async()=>{GestureOS.setMode('draw');GestureOS.armDraw(true);for(let i=0;i<20;i++){run('pinch',1,.3+i*.01,.5);await sleep(5);}const before=GestureOS.drawnPixels();
       for(let i=0;i<110;i++){GestureOS.feed([H.make(H.POSES.thumbs_up)]);await sleep(16);}return {before,after:GestureOS.drawnPixels()};}""")
     R['slides_swipe']=await pg.evaluate("""async()=>{GestureOS.setMode('slides');await sleep(1000);const s0=GestureOS.slide;
       for(let i=0;i<14;i++){GestureOS.feed([H.make(H.POSES.open_palm,{cx:0.75-i*0.03})]);await sleep(20);}return {before:s0,after:GestureOS.slide};}""")
     R['sign']=await pg.evaluate("""async()=>{GestureOS.setMode('sign');for(const L of ['V','L','Y']){for(let i=0;i<70;i++){GestureOS.feed([H.make(H.LETTER_POSES[L])]);await sleep(16);}GestureOS.feed([]);await sleep(50);}
       return {typed:GestureOS.typed,closest:document.getElementById('signClosest').textContent};}""")
-    R['draw_tilt']=await pg.evaluate("""async()=>{GestureOS.setMode('draw');document.getElementById('clearDraw').click();
+    R['draw_tilt']=await pg.evaluate("""async()=>{GestureOS.setMode('draw');GestureOS.armDraw(true);document.getElementById('clearDraw').click();
       for(let i=0;i<40;i++){GestureOS.feed([H.hand({thumb:'in',fingers:[[50,12,5],'curl','curl','curl'],rot:20,cx:0.4+i*0.004})]);if(i%7==3)GestureOS.feed([H.hand({thumb:'in',fingers:[[50,12,5],'half','curl','curl'],rot:20,cx:0.4+i*0.004})]);await sleep(20);}
       const a=GestureOS.drawnPixels();for(let i=0;i<20;i++){GestureOS.feed([H.make(H.POSES.fist,{cx:0.6-i*0.01})]);await sleep(20);}return {drawnTilted:a,afterFist:GestureOS.drawnPixels()-a};}""")
     R['sign_calib']=await pg.evaluate("""async()=>{GestureOS.setMode('sign');const lms=[];for(let i=0;i<40;i++)lms.push(H.hand({thumb:'in',fingers:[[10,20,10],'half','curl','curl'],rot:i}));GestureOS.calibrateSign('D',lms);
@@ -54,7 +54,12 @@ async def main():
     await pg.click('.lever'); await pg.wait_for_timeout(500)
     R['after_lever_off']=await pg.evaluate("()=>document.getElementById('bridgeState').textContent")
     R['credits']=await pg.evaluate("()=>document.querySelector('.foot').textContent")
+    R['draw_unarmed']=await pg.evaluate("""async()=>{GestureOS.setMode('draw');GestureOS.armDraw(false);document.getElementById('clearDraw').click();for(let i=0;i<30;i++){run('point',1,.3+i*.01,.5);await sleep(5);}return GestureOS.drawnPixels();}""")
+    R['voice_hinglish']=await pg.evaluate("()=>['main kal market gaya tha aur phir next','haan bhai theek hai','accha'].map(GestureOS.matchVoice)")
     R['errors']=errs
+    assert R['airmouse']['clicks']>=1 and R['airdraw']['drawn']>0 and R['airdraw']['afterClear']==0, R
+    assert R['draw_unarmed']==0 and R['draw_thumbs_clear']['before']>0 and R['draw_thumbs_clear']['after']==0, R
+    assert R['voice_hinglish']==[None,None,None] and not errs, R
     await pg.screenshot(path='e2e-final.png')
     print(json.dumps(R,indent=1))
     await b.close()

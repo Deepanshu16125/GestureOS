@@ -1,13 +1,14 @@
-import {features,classify,signInfo,signFeatures,indexPen,pinchRatio,Smoother,EMA,fingerDebug} from './gestures.js?v=10';
-import {KNN} from './knn.js?v=10';
-import {BridgeClient} from './bridge.js?v=10';
-import {OneEuro2D,PinchFSM,mapInner} from './filters.js?v=10';
+import {features,classify,signInfo,signFeatures,indexPen,pinchRatio,Smoother,EMA,fingerDebug,plausibleHand} from './gestures.js?v=11';
+import {KNN} from './knn.js?v=11';
+import {BridgeClient} from './bridge.js?v=11';
+import {OneEuro2D,PinchFSM,mapInner} from './filters.js?v=11';
 const $=id=>document.getElementById(id);
 const video=$('video'),ov=$('overlay'),octx=ov.getContext('2d');
 let landmarker=null,mode='cursor',running=false,lastVideoTime=-1;
 const smoother=new Smoother(250),knn=new KNN(),signKnn=new KNN('gestureos_sign_v1');
 // Shared cursor pipeline: inner-70% mapping -> One Euro filter -> pinch FSM (hysteresis + 200 ms lookback).
-const cursorF=new OneEuro2D(1.0,0.007),pinch=new PinchFSM();
+const cursorF=new OneEuro2D(1.0,0.007),pinch=new PinchFSM({close:0.38,open:0.52,lookbackMs:150,debounceMs:250});
+const FREEZE_MS=220;let freezeUntil=0,frozenPos=null;
 let curPos=null,pinchEv=[];
 let fpsNow=30;const adapt=()=>Math.min(3,Math.max(1,30/Math.max(1,fpsNow)));
 const tune=()=>{cursorF.set(+$('minCutoff').value*adapt(),+$('beta').value);$('minCutoffV').textContent=(+$('minCutoff').value).toFixed(2);$('betaV').textContent=(+$('beta').value).toFixed(3);};
@@ -33,7 +34,7 @@ $('startBtn').onclick=async()=>{
   try{
     const {HandLandmarker,FilesetResolver}=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
     const fs=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-    const opts=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:d},runningMode:'VIDEO',numHands:+($('numHands').value||1),minHandDetectionConfidence:.5,minTrackingConfidence:.5});
+    const opts=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:d},runningMode:'VIDEO',numHands:+($('numHands').value||1),minHandDetectionConfidence:.7,minHandPresenceConfidence:.7,minTrackingConfidence:.6});
     try{landmarker=await HandLandmarker.createFromOptions(fs,opts('GPU'));}catch{landmarker=await HandLandmarker.createFromOptions(fs,opts('CPU'));}
     const [cw,ch]=($('camRes').value||'640x480').split('x').map(Number);
     video.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:cw,height:ch,frameRate:{ideal:30}}});
@@ -55,17 +56,36 @@ function loop(){
   if(!running)return;
   if(video.currentTime!==lastVideoTime){lastVideoTime=video.currentTime;frameCt++;$('frameCt').textContent=String(frameCt).padStart(6,'0');
     ov.width=video.videoWidth;ov.height=video.videoHeight;
-    const t0=performance.now(),res=landmarker.detectForVideo(video,t0),lat=performance.now()-t0;perf(lat);
-    processHands(res.landmarks||[]);
+    const t0=performance.now(),src=$('normLight')&&$('normLight').checked?normFrame():video,res=landmarker.detectForVideo(src,t0),lat=performance.now()-t0;perf(lat);
+    processHands(res.landmarks||[],(res.handedness||res.handednesses||[]).map(h=>h&&h[0]?h[0].score:1));
   }
   requestAnimationFrame(loop);
 }
+// Lighting normalisation: measure mean brightness / contrast on a tiny copy, then redraw the frame with a CSS filter
+// so a dark or half-lit hand reaches the model with usable contrast. Works offline, ~1 ms.
+const nc=document.createElement('canvas'),nctx=nc.getContext('2d',{willReadFrequently:true}),probe=document.createElement('canvas');probe.width=32;probe.height=24;
+const pctx=probe.getContext('2d',{willReadFrequently:true});let lightB=1,lightC=1,lightT=0;
+function normFrame(){const now=performance.now();
+  if(now-lightT>500){lightT=now;pctx.drawImage(video,0,0,32,24);const d=pctx.getImageData(0,0,32,24).data;let s=0,s2=0,n=d.length/4;
+    for(let i=0;i<d.length;i+=4){const y=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];s+=y;s2+=y*y;}
+    const mean=s/n,sd=Math.sqrt(Math.max(1,s2/n-mean*mean));lightB=Math.min(2.2,Math.max(0.7,118/Math.max(20,mean)));lightC=Math.min(1.8,Math.max(1,52/sd));
+    $('lightInfo')&&($('lightInfo').textContent=`light ${mean.toFixed(0)} → ×${lightB.toFixed(2)} / contrast ×${lightC.toFixed(2)}`);}
+  if(nc.width!==video.videoWidth){nc.width=video.videoWidth;nc.height=video.videoHeight;}
+  nctx.filter=`brightness(${lightB}) contrast(${lightC})`;nctx.drawImage(video,0,0);return nc;}
+// A hand must pass the sanity check on N consecutive frames before any mode acts on it (N=3, 2 below 12 fps).
+let goodRun=0,rejectWhy='';
 /** One frame of the gesture pipeline. Also driven by window.GestureOS.feed() for tests. */
-function processHands(hands){
+function processHands(hands,scores=[]){
+    const keep=[];for(let i=0;i<hands.length;i++){const q=plausibleHand(hands[i],scores[i]??1);if(q.ok)keep.push(hands[i]);else rejectWhy=q.why;}
+    const needN=fpsNow<12?2:3;goodRun=keep.length?goodRun+1:0;
+    $('handCheck')&&($('handCheck').textContent=keep.length?(goodRun>=needN?'hand ok':'checking '+goodRun+'/'+needN):hands.length?'ignored: '+rejectWhy:'—');
+    hands=goodRun>=needN?keep:[];
     octx.clearRect(0,0,ov.width,ov.height);$('hands').textContent=hands.length;
     let g='none',conf=0,lm=null;pinchEv=[];
     if(hands.length){hands.forEach(drawHand);lm=hands[0];const now=performance.now(),m=mapInner(lm[8].x,lm[8].y);curPos=cursorF.update(m.x,m.y,now);
       pinch.track(curPos,now);pinchEv=pinch.update(pinchRatio(lm),now);
+      if(pinchEv.some(e=>e.type==='down')){frozenPos=pinch.downPos||curPos;freezeUntil=now+FREEZE_MS;}
+      if(now<freezeUntil&&frozenPos)curPos=frozenPos;
       const r=classify(lm,pinch.closed,prevRaw);prevRaw=r.name;g=r.name;conf=r.conf;
       const vec=features(lm);
       if(Object.keys(knn.classes()).length){const p=knn.predict(vec,+$('kVal').value||5);
@@ -89,7 +109,7 @@ function airMouse(g,lm){if(!lm||!curPos){pc.classList.add('hidden');return;}
   const p=toPage(curPos);pc.classList.remove('hidden');pc.style.left=p.x+'px';pc.style.top=p.y+'px';pc.classList.toggle('down',pinch.closed);
   const r=pad.getBoundingClientRect();vc.style.left=(p.x-r.left)+'px';vc.style.top=(p.y-r.top)+'px';
   const under=document.elementFromPoint(p.x,p.y);pad.querySelectorAll('.target').forEach(t=>t.classList.toggle('hover',t===under));
-  for(const e of pinchEv)if(e.type==='up'&&e.click&&!e.lost){const q=toPage(pinch.downPos||curPos),el=document.elementFromPoint(q.x,q.y);clickRing();ripple(q.x,q.y);if(!el||!el.closest||!el.closest('.target'))lastAct('click (nothing there)');
+  for(const e of pinchEv)if(e.type==='click'){const q=toPage(e.pos||curPos),el=document.elementFromPoint(q.x,q.y);clickRing();ripple(q.x,q.y);if(!el||!el.closest||!el.closest('.target'))lastAct('click (nothing there)');
     if(el&&el!==document.body){el.click();if(el.matches('input,textarea'))el.focus();log('Air click → '+(el.id?'#'+el.id:el.tagName.toLowerCase()+(el.textContent?` "${el.textContent.trim().slice(0,16)}"`:'')));}}}
 // ---------- Air buttons (Draw / Slides): hover + pinch presses any .airbtn on the stage
 const lastAct=t=>{$('lastAct').textContent=t;};
@@ -99,7 +119,7 @@ function airButtons(lm){if(!lm||!curPos){pc.classList.add('hidden');document.que
   const p=toPage(curPos);pc.classList.remove('hidden');pc.style.left=p.x+'px';pc.style.top=p.y+'px';pc.classList.toggle('down',pinch.closed);
   const el=document.elementFromPoint(p.x,p.y),btn=el&&el.closest?el.closest('.airbtn'):null;
   document.querySelectorAll('.airbtn').forEach(b=>b.classList.toggle('hover',b===btn));
-  for(const e of pinchEv)if(e.type==='up'&&e.click&&!e.lost){const q=toPage(pinch.downPos||curPos),t=document.elementFromPoint(q.x,q.y),b=t&&t.closest?t.closest('.airbtn'):null;
+  for(const e of pinchEv)if(e.type==='click'){const q=toPage(e.pos||curPos),t=document.elementFromPoint(q.x,q.y),b=t&&t.closest?t.closest('.airbtn'):null;
     ripple(q.x,q.y);if(b){pressFx(b);b.click();lastAct('pressed '+(b.dataset.name||b.textContent.trim()));log('Air press → '+(b.dataset.name||b.textContent.trim()));}}
   return btn;}
 // ---------- Air Draw
@@ -108,14 +128,27 @@ dctx.lineCap='round';
 let mid=null,penDown=false,penT=0;const CLEAR_MS=1200,PEN_GRACE=250;
 /** Pen: index extended relative to its own MCP (any hand orientation), with hysteresis.
  *  Brief misclassifications keep the pen down for PEN_GRACE ms; only a clear fist / open palm / thumbs up or hand loss lifts it. */
+let drawArmed=false,vT=0,lostT=0;const ARM_MS=800;
+function setArmed(on,why){drawArmed=on;const b=$('armDraw');if(b){b.textContent=on?'■ Pause drawing':'▶ Start drawing';b.classList.toggle('on',on);}
+  $('drawArm')&&($('drawArm').textContent=on?'ARMED':'PAUSED');$('drawArm')&&$('drawArm').classList.toggle('on',on);last=null;mid=null;penDown=false;if(why){lastAct('drawing '+(on?'armed':'paused')+' ('+why+')');log('Air Draw '+(on?'armed':'paused')+' · '+why);}}
+/** Hold a V (peace) for 0.8 s to toggle drawing on/off. */
+function vToggle(raw){const el=$('vHold');if(raw!=='peace'){vT=0;el&&el.style.setProperty('--p',0);return false;}
+  const now=performance.now();if(!vT)vT=now;if(vT===Infinity)return true;const f=Math.min(1,(now-vT)/ARM_MS);el&&el.style.setProperty('--p',f);
+  if(f>=1){vT=Infinity;setArmed(!drawArmed,'V held');}return true;}
+const penGrace=()=>Math.max(PEN_GRACE,2.5*1000/Math.max(1,fpsNow)); // at 5 fps one dropped frame is 200 ms
 function penState(g,lm){const now=performance.now();
   const raw=prevRaw; // raw (unsmoothed) label so a closing hand lifts the pen at once
   if(raw==='fist'||raw==='open_palm'||raw==='thumbs_up'){penDown=false;return false;}
   if(pinch.closed||indexPen(lm,penDown)){penDown=true;penT=now;return true;}
-  if(penDown&&now-penT<PEN_GRACE)return true;penDown=false;return false;}
-function airDraw(g,lm){const overBtn=airButtons(lm);if(!lm){last=null;mid=null;penDown=false;holdClear(false);return;}
-  const p=dEma.update((1-lm[8].x)*dc.width,lm[8].y*dc.height);const down=penState(g,lm);$('penState').textContent=down?'PEN DOWN':'pen up';
+  if(penDown&&now-penT<penGrace())return true;penDown=false;return false;}
+function airDraw(g,lm){const overBtn=airButtons(lm),now=performance.now();
+  if(!lm){if(!lostT)lostT=now;if(now-lostT>penGrace()+150){last=null;mid=null;penDown=false;}holdClear(false);vToggle(null);return;} // short dropouts keep the stroke
+  lostT=0;dEma.a=fpsNow<12?0.75:0.5; // less lag when points are sparse
+  const p=dEma.update((1-lm[8].x)*dc.width,lm[8].y*dc.height);
+  const toggling=vToggle(prevRaw);
+  const down=drawArmed&&!toggling&&penState(g,lm);$('penState').textContent=!drawArmed?'paused':down?'PEN DOWN':'pen up';
   if(down&&!overBtn){
+    if(last&&Math.hypot(p.x-last.x,p.y-last.y)>dc.width*0.35){last=null;mid=null;} // a jump this big is a re-detection, not a stroke
     if(last){dctx.strokeStyle=$('penColor').value;dctx.lineWidth=+$('penSize').value;dctx.lineJoin='round';
       // smooth: quadratic through midpoints, so slow cameras still give a continuous curve
       const m={x:(last.x+p.x)/2,y:(last.y+p.y)/2};dctx.beginPath();dctx.moveTo((mid||last).x,(mid||last).y);dctx.quadraticCurveTo(last.x,last.y,m.x,m.y);dctx.stroke();mid=m;}
@@ -125,12 +158,24 @@ function airDraw(g,lm){const overBtn=airButtons(lm);if(!lm){last=null;mid=null;p
 function holdClear(on){const el=$('drawHold');if(!on){fistT=0;el.classList.remove('on');el.style.setProperty('--p',0);return;}
   if(!fistT)fistT=performance.now();const f=Math.min(1,(performance.now()-fistT)/CLEAR_MS);el.style.setProperty('--p',f);el.classList.add('on');
   if(f>=1&&fistT!==Infinity){clearDraw();lastAct('cleared (thumbs up)');fistT=Infinity;}}
+$('armDraw').onclick=()=>setArmed(!drawArmed,'button');
 const clearDraw=()=>{dctx.clearRect(0,0,dc.width,dc.height);log('Canvas cleared');};$('clearDraw').onclick=clearDraw;
 $('saveDraw').onclick=()=>{const a=document.createElement('a');a.download='airdraw.png';a.href=dc.toDataURL();a.click();};
 // ---------- Slides: point-and-hold at an edge, or a quick open-palm swipe
-const SLIDES=[['GestureOS','#161714','#E4E2D4'],['On-device ML, privacy first','#E4E2D4','#0C0D0B'],['21 landmarks per hand','#1C1D19','#C4A035'],['Custom gestures via k-NN','#C4A035','#0C0D0B'],['Thank you','#0C0D0B','#E4E2D4']];
+const SLIDES=[
+ ['GestureOS','Control a computer with your hand and your voice, using only a webcam and a microphone.','#161714','#E4E2D4'],
+ ['Seven modes','Air Mouse · Air Draw · Slides · Signs · OS Control · Voice · Train. Pick one from the tabs or say its name.','#E4E2D4','#0C0D0B'],
+ ['Air Mouse & Slides','Point to move the ring. Pinch thumb and index to click: the click fires the moment the fingers touch, and the cursor holds still for a moment so you hit what you aimed at.','#1C1D19','#C4A035'],
+ ['Air Draw','Press START or hold a V sign for 0.8 s to arm drawing. Index finger out draws, a fist lifts the pen, a thumbs up held 1.2 s clears.','#C4A035','#0C0D0B'],
+ ['Signs','Static ASL letters (A B D I L O V W Y; an open spread palm is the rest pose) from finger curl, spread and thumb position. Calibrate any letter in the Train tab to fit your hand.','#0C0D0B','#E4E2D4'],
+ ['How it works','MediaPipe Hands finds 21 points per hand. A One Euro filter steadies the cursor. A rule-based classifier reads finger curl, and k-NN learns your own gestures.','#E4E2D4','#0C0D0B'],
+ ['Voice','Offline speech with Vosk in the Python bridge. Only exact command words count, so other speech, including Hindi, is ignored rather than guessed.','#1C1D19','#C4A035'],
+ ['Offline and private','The model, the page and the speech engine all run on this laptop. No video or audio leaves it, and it works without internet.','#161714','#E4E2D4'],
+ ['Slow cameras','Below 12 fps it switches to a low-FPS profile: stronger smoothing, longer grace periods and joined strokes, so a 5–10 fps webcam stays usable.','#C4A035','#0C0D0B'],
+ ['Thank you','Deepanshu · 2026','#0C0D0B','#E4E2D4']];
 let si=0,hist=[],cool=0;
-function showSlide(){$('slide').textContent=SLIDES[si][0];$('slideNo').textContent=(si+1)+' / '+SLIDES.length;$('slide').style.background=SLIDES[si][1];$('slide').style.color=SLIDES[si][2];}showSlide();
+function showSlide(){const [t,b,bg,fg]=SLIDES[si],el=$('slide');el.innerHTML='';const h=document.createElement('h3');h.textContent=t;const p=document.createElement('p');p.textContent=b;el.append(h,p);
+  $('slideNo').textContent=(si+1)+' / '+SLIDES.length;el.style.background=bg;el.style.color=fg;}showSlide();
 const flash=dir=>{const el=$(dir>0?'arrowNext':'arrowPrev');el.classList.add('fire');setTimeout(()=>el.classList.remove('fire'),350);};
 const goSlide=k=>{si=(si+k+SLIDES.length)%SLIDES.length;showSlide();flash(k);log('Slide '+(si+1)+'/'+SLIDES.length);};
 $('slidePrev').onclick=()=>goSlide(-1);$('arrowPrev').onclick=()=>goSlide(-1);$('arrowNext').onclick=()=>goSlide(1);$('slideNext').onclick=()=>goSlide(1);let edgeT=0,edgeDir=0;
@@ -150,7 +195,7 @@ function slides(g,lm){const now=performance.now();airButtons(lm);
 let sCand=null,sT=0;
 const sVotes=[],SIGN_VOTE_MS=600;
 /** Per-user calibration (Train tab) wins when it is confident; otherwise the tolerant template scores. */
-function readSign(lm){const r=signInfo(lm);if(Object.keys(signKnn.classes()).length){const p=signKnn.predict(signFeatures(lm),5);
+function readSign(lm){const r=signInfo(lm);if(r.rest)return r;if(Object.keys(signKnn.classes()).length){const p=signKnn.predict(signFeatures(lm),5);
     if(p&&p.conf>=0.6&&p.dist<2.5)return {letter:p.label,closest:p.label,conf:Math.max(p.conf,r.closest===p.label?r.conf:0),second:r.closest===p.label?r.second:r.closest,conf2:r.closest===p.label?r.conf2:r.conf,calib:true};}
   return r;}
 function sign(lm){const now=performance.now();const r=lm?readSign(lm):{letter:null,closest:null,conf:0};
@@ -158,13 +203,14 @@ function sign(lm){const now=performance.now();const r=lm?readSign(lm):{letter:nu
   const c={};for(const v of sVotes)c[v.l]=(c[v.l]||0)+1;let L=null,bc=0;for(const k in c)if(c[k]>bc){bc=c[k];L=k;}
   if(L==='null'||bc/sVotes.length<0.55)L=null;
   const nm=x=>x===' '?'space':x;
-  $('signLetter').textContent=L===' '?'␣':(L||'?');$('signClosest').textContent=r.closest?nm(r.closest):'—';$('signConf').textContent=lm?(r.conf*100).toFixed(0)+'%'+(r.calib?' · calibrated':''):'—';
+  if(r.rest){sVotes.length=0;}
+  $('signLetter').textContent=r.rest?'Rest':L===' '?'␣':(L||'?');$('signClosest').textContent=r.closest?nm(r.closest):'—';$('signConf').textContent=r.rest?'resting — make a letter':lm?(r.conf*100).toFixed(0)+'%'+(r.calib?' · calibrated':''):'—';
   $('signTop2').textContent=lm&&r.closest?`1. ${nm(r.closest)} ${(r.conf*100).toFixed(0)}%   2. ${nm(r.second)} ${(r.conf2*100).toFixed(0)}%`:'—';
   document.querySelectorAll('#signCard li').forEach(li=>{const p=li.dataset.l===r.closest?r.conf:li.dataset.l===r.second?r.conf2:0;li.classList.toggle('on',li.dataset.l===(L||''));li.style.setProperty('--m',p.toFixed(2));li.dataset.pct=lm&&p?(p*100).toFixed(0)+'%':'';});
   if(L!==sCand){sCand=L;sT=performance.now();$('signHold').style.setProperty('--p',0);return;}
   if(L){const f=Math.min(1,(performance.now()-sT)/800);$('signHold').style.setProperty('--p',f);
     if(f>=1){const t=$('signText');if(!(L===' '&&t.textContent.endsWith(' ')))t.textContent+=L;sT=performance.now()+400;log('Typed "'+L+'"');}}}
-$('signClear').onclick=()=>$('signText').textContent='';
+$('signClear').onclick=()=>$('signText').textContent='';$('signSpace').onclick=()=>{const t=$('signText');if(!t.textContent.endsWith(' '))t.textContent+=' ';lastAct('space');};
 // ---------- Training
 let recording=false,recName='',recN=0;
 function record(vec){knn.add(recName,vec);recN++;$('trainStatus').textContent=`Recording "${recName}": ${recN}/60`;
@@ -190,11 +236,11 @@ function handleMode(g,lm){if(mode==='cursor')airMouse(g,lm);else if(mode==='draw
 
 // ---------- HUD, legend, pinch meter, click ring
 const LEGEND={cursor:[['☝️','Point','move cursor'],['🤏','Pinch','click (hold = press)']],
- draw:[['🤏','Pinch / point','draw'],['🖐','Open palm','lift pen'],['👍','Thumbs up 0.8 s','clear']],
+ draw:[['✌️','V held 0.8 s / START','arm or pause drawing'],['☝️','Point','draw (when armed)'],['✊','Fist','lift pen'],['👍','Thumbs up 1.2 s','clear']],
  slides:[['☝️','Point + hold at edge','next / back'],['🖐','Palm swipe','next / back']],
- sign:[['🤟','Letter','hold 0.8 s to type'],['🖐','Open hand + thumb','space']],
+ sign:[['🤟','Letter','hold 0.8 s to type'],['🖐','Open palm, spread','rest (types nothing)'],['🤏','Pinch SPACE','space']],
  train:[['●','Record','60 samples per class'],['🧠','k-NN','live prediction']],
- voice:[['🎙','Say','next · back · draw · mouse · slides · clear · stop']],
+ voice:[['🎙','Say exactly','next · back · draw · mouse · slides · clear · stop'],['∅','Other speech','ignored']],
  os:[['☝️','Point','move OS cursor'],['🤏','Pinch','click (200 ms lookback)'],['🤏⏱','Pinch > 450 ms','drag'],['✌️↕','Peace up/down','scroll'],['✊','Fist 1 s / Esc','pause'],['🖐','Palm 2 s','pause / re-enable']]};
 const MODE_NAME={voice:'Voice',cursor:'Air Mouse',draw:'Air Draw',slides:'Slides',sign:'Sign Letters',train:'Train',os:'OS Control'};
 let legendMode=null;
@@ -283,13 +329,14 @@ const ACT={next:()=>{goSlide(1);return 'next slide';},back:()=>{goSlide(-1);retu
 const lev=(a,b)=>{const m=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){let p=m[0];m[0]=i;for(let j=1;j<=b.length;j++){const t=m[j];m[j]=Math.min(m[j]+1,m[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=t;}}return m[b.length];};
 /** Forgiving match: phrase synonyms, then whole words, then one-typo fuzzy match on words of 4+ letters. Stop wins ties (safety). */
 export function matchVoice(text){const t=' '+text.toLowerCase().replace(/[^a-z ]/g,' ').replace(/\s+/g,' ').trim()+' ',words=t.trim().split(' ');
+  if(words.length>4||!t.trim())return null; // a command is a short phrase; longer speech (e.g. Hindi/Hinglish) is ignored
   const order=['stop','next','back','clear','draw','mouse','slides','sign','train'];
   for(const k of order)for(const s of SYN[k])if(t.includes(' '+s+' '))return k;
   for(const k of order)for(const s of SYN[k])if(!s.includes(' ')&&s.length>=4&&words.some(w=>w.length>=4&&lev(w,s)<=1))return k;
   return null;}
 function voiceCommand(text,engine=''){$('voiceText').textContent='“'+text+'”';const k=matchVoice(text);
   if(k){const r=ACT[k]();$('voiceCmd').textContent=r;vStatus(`heard${engine}: “${text}” → ${r}`,'ok');log('Voice: '+r);return r;}
-  $('voiceCmd').textContent='not a command';vStatus(`heard${engine}: “${text}” — not a command`,'warn');return null;}
+  $('voiceCmd').textContent='ignored';vStatus(`ignored${engine}: “${text}” — not a command`,'warn');return null;}
 const ERR={'not-allowed':'microphone blocked for this site — click the lock/mic icon in the address bar → Allow, then Start again','service-not-allowed':'this browser has no speech service — switching to Offline',
  'network':'the online speech service could not be reached — switching to Offline','no-speech':'no speech heard yet','audio-capture':'no microphone found / mic busy in another app','aborted':'aborted'};
 let engine=null,micStream=null,audioCtx=null,meterRaf=0,gotResult=false,browserTimer=0;
@@ -308,7 +355,9 @@ function startOffline(why=''){engine='offline';wantListen=true;setBtn(true);show
   const go=()=>bridge.raw({type:'voice_start'});
   if(bridge.connected)go();else{bridge.connect($('bridgeUrl').value.trim());const t0=performance.now();const w=setInterval(()=>{if(bridge.connected){clearInterval(w);go();}
     else if(performance.now()-t0>4000){clearInterval(w);vStatus('offline: no bridge at '+$('bridgeUrl').value+' — run  .venv\\Scripts\\python.exe -m bridge','err');wantListen=false;setBtn(false);}},150);}}
-bridge.addListener('voice',m=>{if(engine!=='offline')return;if(!m.final){vStatus(`hearing (offline): “${m.text}”…`,'on');return;}voiceCommand(m.text,' (offline)');});
+bridge.addListener('voice',m=>{if(engine!=='offline')return;if(!m.final){vStatus(`hearing (offline): “${m.text}”…`,'on');return;}
+  if(m.ignored||!m.command){$('voiceText').textContent='“'+m.text+'”';$('voiceCmd').textContent='ignored';vStatus(`ignored (offline): “${m.text}” — ${m.ignored||'not a command'}${m.conf!=null?' · conf '+m.conf:''}`,'warn');return;}
+  voiceCommand(m.text,' (offline)');});
 bridge.addListener('voice_level',m=>{if(engine==='offline')setLevel(m.level,'bridge mic');});
 bridge.addListener('voice_status',m=>{if(engine!=='offline')return;vStatus(m.state+': '+m.message,m.state==='error'?'err':m.state==='listening'?'on':'');
   if(m.state==='error'||m.state==='stopped'){if(m.state==='error')log('Voice offline: '+m.message);wantListen=false;setBtn(false);}});
@@ -348,7 +397,7 @@ $('voiceEngine').onchange=()=>{if(wantListen||engine){stopVoice();}};
 showEngine();
 vStatus(!SR?`${BROWSER}: no Web Speech API — Auto will use Offline (bridge)`:VOICE_OK?`ready (${BROWSER}) — press Start listening`:`${BROWSER} detected — Auto will use the Offline engine`,!SR||!VOICE_OK?'warn':'');
 // ---------- Test hook: replay synthetic landmarks without a camera
-window.GestureOS={get armed(){return controlling();},get lever(){return osToggle.checked;},feed:(hands)=>processHands(hands||[]),setMode:m=>tab(m),voice:voiceCommand,matchVoice,get voiceEngine(){return engine;},bridge,get mode(){return mode;},get clicks(){return clicks;},get slide(){return si;},get typed(){return $('signText').textContent;},calibrateSign:(L,lms)=>{for(const lm of lms)signKnn.add(L,signFeatures(lm));signKnn.save();renderCalib();},
+window.GestureOS={get drawArmed(){return drawArmed;},armDraw:on=>setArmed(on,'test'),plausibleHand,get armed(){return controlling();},get lever(){return osToggle.checked;},feed:(hands)=>processHands(hands||[]),setMode:m=>tab(m),voice:voiceCommand,matchVoice,get voiceEngine(){return engine;},bridge,get mode(){return mode;},get clicks(){return clicks;},get slide(){return si;},get typed(){return $('signText').textContent;},calibrateSign:(L,lms)=>{for(const lm of lms)signKnn.add(L,signFeatures(lm));signKnn.save();renderCalib();},
   drawnPixels:()=>{const d=dctx.getImageData(0,0,dc.width,dc.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i])n++;return n;}};
 // ---------- PWA
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').then(()=>log('Offline cache ready (service worker)')).catch(e=>console.warn('SW',e));

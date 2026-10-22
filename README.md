@@ -53,9 +53,9 @@ Then open the **OS Control** tab → **Connect** → tick **Enable OS control**.
 | 🧠 Gesture engine | palm, fist, point, pinch, 👍/👎, ✌️, 🤘 | finger-state rules + 7-frame majority vote |
 | 🖱 Air Mouse | in-page cursor with pinch click | **One Euro filter** + **pinch hysteresis FSM** |
 | 💻 **OS Control** | real mouse: move, click, drag, scroll | WebSocket → Python bridge (pynput) |
-| ✏️ Air Draw | point to draw, palm lifts the pen, fist held 1 s clears, PNG export | Canvas 2D |
+| ✏️ Air Draw | arm with START or a V held 0.8 s, point to draw, fist lifts the pen, thumbs up 1.2 s clears, PNG export | Canvas 2D |
 | 📽 Slides / Media | swipe for next/prev, 👍 play, ✊ pause, ✌️ mute | swipe-velocity window |
-| 🔤 Sign Letters | ASL subset A B D I L O V W Y + space, hold to type | geometric classifier |
+| 🔤 Sign Letters | ASL subset A B D I L O V W Y, hold 0.8 s to type; open spread palm = rest | geometric classifier |
 | 🎓 Trainer | record custom gestures and classify them live | 73-D features + distance-weighted **k-NN**, `localStorage`, JSON import/export |
 | 📊 HUD & dashboard | mode, gesture, FPS, backend, OS chip, legend, pinch meter, latency, bridge ping | `performance.now()` |
 | 📦 PWA | installable, works offline | manifest + service worker (Cache API) |
