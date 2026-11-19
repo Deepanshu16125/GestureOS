@@ -170,7 +170,7 @@ const SLIDES=[
  ['Signs','Static ASL letters (A B D I L O V W Y; an open spread palm is the rest pose) from finger curl, spread and thumb position. Calibrate any letter in the Train tab to fit your hand.','#0C0D0B','#E4E2D4'],
  ['How it works','MediaPipe Hands finds 21 points per hand. A One Euro filter steadies the cursor. A rule-based classifier reads finger curl, and k-NN learns your own gestures.','#E4E2D4','#0C0D0B'],
  ['Voice','Offline speech with Vosk in the Python bridge. Only exact command words count, so other speech, including Hindi, is ignored rather than guessed.','#1C1D19','#C4A035'],
- ['Offline and private','The model, the page and the speech engine all run on this laptop. No video or audio leaves it, and it works without internet.','#161714','#E4E2D4'],
+ ['Semi-offline and private','The model, the page and the speech engine all run on this laptop. No video or audio leaves it. After the first load downloads MediaPipe (~8 MB), it works without internet.','#161714','#E4E2D4'],
  ['Slow cameras','Below 12 fps it switches to a low-FPS profile: stronger smoothing, longer grace periods and joined strokes, so a 5–10 fps webcam stays usable.','#C4A035','#0C0D0B'],
  ['Thank you','Deepanshu · 2026','#0C0D0B','#E4E2D4']];
 let si=0,hist=[],cool=0;
