@@ -8,7 +8,7 @@
 ![No paid API](https://img.shields.io/badge/paid%20APIs-none-00c853)
 ![On-device](https://img.shields.io/badge/video-never%20leaves%20device-7c4dff)
 ![MediaPipe](https://img.shields.io/badge/MediaPipe-Tasks%20Vision%200.10.14-0097A7)
-![PWA](https://img.shields.io/badge/PWA-offline%20ready-5A0FC8?logo=pwa&logoColor=white)
+![PWA](https://img.shields.io/badge/PWA-semi--offline-5A0FC8?logo=pwa&logoColor=white)
 ![Python bridge](https://img.shields.io/badge/bridge-Python%203.10%2B-3776AB?logo=python&logoColor=white)
 
 </div>
@@ -58,7 +58,7 @@ Then open the **OS Control** tab → **Connect** → tick **Enable OS control**.
 | 🔤 Sign Letters | ASL subset A B D I L O V W Y, hold 0.8 s to type; open spread palm = rest | geometric classifier |
 | 🎓 Trainer | record custom gestures and classify them live | 73-D features + distance-weighted **k-NN**, `localStorage`, JSON import/export |
 | 📊 HUD & dashboard | mode, gesture, FPS, backend, OS chip, legend, pinch meter, latency, bridge ping | `performance.now()` |
-| 📦 PWA | installable, works offline | manifest + service worker (Cache API) |
+| 📦 PWA | installable, semi-offline: needs internet once to download MediaPipe (~8 MB), then runs on-device without a connection | manifest + service worker (Cache API) |
 | 🎨 UI | "Ground Glass" camera-viewfinder theme (Barlow Condensed + IBM Plex Mono, amber tally on olive-black), colours as CSS tokens in `css/style.css` | plain CSS, no framework |
 
 ## 🤚 Gesture map
@@ -123,7 +123,7 @@ flowchart LR
 ## 🆚 What's different
 
 Most student "virtual mouse" projects (e.g. [Viral-Doshi/Gesture-Controlled-Virtual-Mouse](https://github.com/Viral-Doshi/Gesture-Controlled-Virtual-Mouse)) are Python-only OpenCV loops. GestureOS differs in these ways:
-- **Inference runs in the browser, on-device.** Video is never uploaded, and the app works offline as a PWA.
+- **Inference runs in the browser, on-device.** Video is never uploaded, and the app is a semi-offline PWA: it needs internet once to download MediaPipe (~8 MB), then runs without a connection.
 - **Users can train their own gestures** with k-NN, with no retraining pipeline.
 - **One engine drives many apps:** cursor, drawing, slides, sign letters, and the real OS.
 - **Signal processing comes from HCI research:** the One Euro filter and a hysteresis pinch with lookback, instead of a fixed threshold.

@@ -12,6 +12,6 @@
 | 75–90 s | **Sign** tab: hold the signs to type **O-W-L**. | "Finally, an ASL letter subset typed by holding a sign. Future scope includes dynamic letters with sequence models and a Model Maker custom model. Thank you." |
 
 **Backup lines**
-- *Why not just OpenCV + PyAutoGUI?* The browser gives zero-install, on-device inference, a PWA that works offline, and one engine for many apps. The bridge is optional and sandboxed.
+- *Why not just OpenCV + PyAutoGUI?* The browser gives zero-install, on-device inference, a semi-offline PWA (internet once to download MediaPipe, then no connection needed), and one engine for many apps. The bridge is optional and sandboxed.
 - *Accuracy?* Show the dashboard numbers and the 20-trial pinch-click table in the README.
 - *If the bridge fails:* demo the Air Mouse tab instead. It has the same pipeline, just in-page.
