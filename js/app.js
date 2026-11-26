@@ -39,7 +39,7 @@ $('startBtn').onclick=async()=>{
     const [cw,ch]=($('camRes').value||'640x480').split('x').map(Number);
     video.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:cw,height:ch,frameRate:{ideal:30}}});
     await video.play();running=true;$('camMsg').style.display='none';$('startBtn').textContent='Camera live';log('Camera + model ready');requestAnimationFrame(loop);
-  }catch(e){$('camMsg').textContent='Error: '+e.message+' (needs webcam, internet for first model load, and http://localhost)';}
+  }catch(e){$('camMsg').textContent='Error: '+e.message+' (needs a webcam, internet for the first model load, and HTTPS or localhost)';}
 };
 // Perf
 let frames=0,fpsT=performance.now(),fpsHist=[];
@@ -384,7 +384,7 @@ $('voiceBtn').onclick=()=>{
   if(wantListen||engine){stopVoice();return;}
   const choice=$('voiceEngine').value; // auto | browser | offline
   if(choice==='offline'){startOffline();return;} // bridge records the mic itself; no browser prompt needed
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){vStatus('no getUserMedia here (needs http://localhost) — using Offline','warn');startOffline();return;}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){vStatus('no getUserMedia here (needs HTTPS or localhost) — using Offline','warn');startOffline();return;}
   const p=navigator.mediaDevices.getUserMedia({audio:true});
   vStatus('asking for microphone permission… (look for the prompt by the address bar)','on');
   p.then(stream=>{micStream=stream;startMeter(stream);const tr=stream.getAudioTracks()[0];log('Mic: '+(tr?tr.label:'?'));$('micName').textContent=tr?tr.label:'—';

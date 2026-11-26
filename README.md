@@ -13,6 +13,10 @@
 
 </div>
 
+**Live demo:** [https://deepanshu16125.github.io/GestureOS/](https://deepanshu16125.github.io/GestureOS/)
+
+Open it in Chrome or Edge, click **Start camera**, and allow the webcam. Air Mouse, Air Draw, Slides, Sign Letters and Train run in the browser. OS Control and Offline Voice need the Python bridge on the same computer (`python -m bridge`).
+
 ---
 
 ## 🎬 Demo
